@@ -1,0 +1,27 @@
+# Python / caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local configs
+.env
+.env.*
+*token*.json
+*secret*.json
+*.pem
+*.key
+
+# Benchmark runtime artifacts & model weights
+results/
+outputs/
+*.gguf
+*.safetensors
+*.bin
+*.log
+*.tar.gz
+.DS_Store
+Thumbs.db
