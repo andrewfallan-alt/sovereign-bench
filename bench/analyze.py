@@ -21,6 +21,11 @@ def load_summaries(paths: list[Path]) -> tuple[list[dict[str, Any]], list[dict[s
                 continue
             if "summary" in run:
                 row = dict(run["summary"])
+                if row.get("avg_sec_per_task") is None:
+                    tw = row.get("total_wall_sec")
+                    tot = row.get("total")
+                    if isinstance(tw, (int, float)) and isinstance(tot, (int, float)) and tot > 0:
+                        row["avg_sec_per_task"] = round(tw / tot, 2)
                 row["source_file"] = p.name
                 row["gpu"] = gpu_name
                 eval_rows.append(row)
@@ -39,6 +44,16 @@ def fmt(val: Any, suffix: str = "") -> str:
     return f"{val}{suffix}"
 
 
+def _fmt_prefill_decode(row: dict[str, Any]) -> str:
+    pm = row.get("total_prompt_ms")
+    dm = row.get("total_predicted_ms")
+    if not isinstance(pm, (int, float)) and not isinstance(dm, (int, float)):
+        return "—"
+    p_s = f"{pm / 1000.0:.1f}s" if isinstance(pm, (int, float)) else "—"
+    d_s = f"{dm / 1000.0:.1f}s" if isinstance(dm, (int, float)) else "—"
+    return f"{p_s} / {d_s}"
+
+
 def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
     if not eval_rows:
         return "_No completed eval runs found._\n"
@@ -52,18 +67,23 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
     )
 
     lines = [
-        "| Preset | Pass | Coding | JSON | LongCtx | Calib | Sec / Solved | Tok / Solved | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Preset | Pass | Coding | JSON | LongCtx | Calib | Total Wall | Avg Sec/Task | Sec / Solved | Tok / Solved | Prefill / Decode | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in ordered:
         bc = r.get("by_category") or {}
         cat_str = lambda k: f"{bc[k]['passed']}/{bc[k]['total']}" if k in bc else "—"
+        avg_sec = r.get("avg_sec_per_task")
+        if avg_sec is None and isinstance(r.get("total_wall_sec"), (int, float)) and r.get("total"):
+            avg_sec = round(r["total_wall_sec"] / r["total"], 2)
         spec_str = f"{r['spec_acceptance_rate']*100:.1f}%" if r.get("spec_acceptance_rate") is not None else "—"
         vram_str = f"{r['peak_vram_mib']/1024:.1f} GiB" if r.get("peak_vram_mib") is not None else "—"
         lines.append(
             f"| `{r['preset_id']}` | **{r['passed']}/{r['total']}** ({r['pass_rate']*100:.0f}%) "
             f"| {cat_str('coding')} | {cat_str('json')} | {cat_str('longctx')} | {cat_str('calibration')} "
+            f"| {fmt(r.get('total_wall_sec'), 's')} | {fmt(avg_sec, 's')} "
             f"| **{fmt(r.get('sec_per_solved_task'), 's')}** | {fmt(r.get('tokens_per_solved_task'))} "
+            f"| {_fmt_prefill_decode(r)} "
             f"| {fmt(r.get('median_decode_tps'))} | {spec_str} | {vram_str} "
             f"| {fmt(r.get('est_cu_per_100_solved'))} |"
         )
@@ -73,6 +93,7 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
 def write_csv(eval_rows: list[dict[str, Any]], out_csv: Path) -> None:
     fields = [
         "preset_id", "gpu", "passed", "total", "pass_rate",
+        "total_wall_sec", "avg_sec_per_task", "total_prompt_ms", "total_predicted_ms",
         "sec_per_solved_task", "tokens_per_solved_task",
         "median_decode_tps", "median_prefill_tps", "spec_acceptance_rate",
         "peak_vram_mib", "est_cu_per_100_solved", "est_kwh_per_100_solved_250w", "source_file",
