@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Build a fresh CUDA sm89 (Colab L4 / RTX 40xx) llama-server binary from ggml-org/llama.cpp
+# Build a fresh CUDA sm80;89 (Colab A100 + L4 / RTX 40xx) llama-server binary from ggml-org/llama.cpp
 # with DFlash-2 support (PR #35153+) and archive it into a Drive cache directory.
 #
-# Usage (inside Colab L4 VM):
+# Usage (inside Colab VM):
 #   bash scripts/build_llama_sm89.sh \
 #     --cache-dir /content/drive/MyDrive/SovereignAI/runtimes/llama.cpp/colab-cache \
-#     [--ref master] [--arch 89] [--work-dir /content/llama.cpp]
+#     [--ref master] [--arch "80;89"] [--work-dir /content/llama.cpp]
 
 set -euo pipefail
 
 REF="master"
-ARCH="89"
+ARCH="80;89"
 WORK_DIR="/content/llama.cpp"
 CACHE_DIR="/content/drive/MyDrive/SovereignAI/runtimes/llama.cpp/colab-cache"
 
@@ -24,17 +24,37 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-echo "[build] Target ref=${REF} CUDA_ARCH=sm${ARCH} work_dir=${WORK_DIR}"
+ARCH_TAG="${ARCH//;/-}"
+echo "[build] Target ref=${REF} CUDA_ARCH=${ARCH} (tag=sm${ARCH_TAG}) work_dir=${WORK_DIR}"
 
-if [[ -d "${WORK_DIR}/.git" ]]; then
-  git -C "${WORK_DIR}" fetch --depth 1 origin "${REF}"
-  git -C "${WORK_DIR}" checkout FETCH_HEAD
+if [[ "${REF}" =~ ^[0-9a-fA-F]{7,39}$ ]]; then
+  # GitHub rejects `git fetch --depth 1 origin <short-sha>`; fetch full commit graph (blobless when cloning fresh)
+  if [[ -d "${WORK_DIR}/.git" ]]; then
+    if ! git -C "${WORK_DIR}" cat-file -e "${REF}^{commit}" 2>/dev/null; then
+      if [[ "$(git -C "${WORK_DIR}" rev-parse --is-shallow-repository)" == "true" ]]; then
+        git -C "${WORK_DIR}" fetch --unshallow origin
+      else
+        git -C "${WORK_DIR}" fetch origin
+      fi
+    fi
+  else
+    rm -rf "${WORK_DIR}"
+    git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git "${WORK_DIR}" \
+      || git clone --no-checkout https://github.com/ggml-org/llama.cpp.git "${WORK_DIR}"
+  fi
+  git -C "${WORK_DIR}" checkout --detach "${REF}"
 else
-  rm -rf "${WORK_DIR}"
-  git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${WORK_DIR}"
-  if [[ "${REF}" != "master" && "${REF}" != "HEAD" ]]; then
+  # Branch, tag, HEAD, or full 40-char commit SHA
+  if [[ -d "${WORK_DIR}/.git" ]]; then
     git -C "${WORK_DIR}" fetch --depth 1 origin "${REF}"
-    git -C "${WORK_DIR}" checkout FETCH_HEAD
+    git -C "${WORK_DIR}" checkout --detach FETCH_HEAD
+  else
+    rm -rf "${WORK_DIR}"
+    git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${WORK_DIR}"
+    if [[ "${REF}" != "master" && "${REF}" != "HEAD" ]]; then
+      git -C "${WORK_DIR}" fetch --depth 1 origin "${REF}"
+      git -C "${WORK_DIR}" checkout --detach FETCH_HEAD
+    fi
   fi
 fi
 
@@ -72,14 +92,19 @@ if [[ -n "${CACHE_DIR}" ]]; then
   "repo": "ggml-org/llama.cpp",
   "commit": "${SHORT_SHA}",
   "commit_date": "${COMMIT_DATE}",
-  "cuda_arch": "sm${ARCH}",
+  "cuda_arch": "${ARCH}",
+  "cuda_arch_tag": "sm${ARCH_TAG}",
   "built_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 EOF
-  ARCHIVE="${CACHE_DIR}/llama-server-sm${ARCH}-${SHORT_SHA}.tar.gz"
+  ARCHIVE="${CACHE_DIR}/llama-server-sm${ARCH_TAG}-${SHORT_SHA}.tar.gz"
   tar -czf "${ARCHIVE}" -C "${STAGE}" .
-  cp -f "${ARCHIVE}" "${CACHE_DIR}/latest-sm${ARCH}.tar.gz"
+  cp -f "${ARCHIVE}" "${CACHE_DIR}/latest-sm${ARCH_TAG}.tar.gz"
+  if [[ "${ARCH_TAG}" != "89" && ";${ARCH};" == *";89;"* ]]; then
+    cp -f "${ARCHIVE}" "${CACHE_DIR}/latest-sm89.tar.gz"
+    echo "[build] Updated compatibility pointer -> ${CACHE_DIR}/latest-sm89.tar.gz"
+  fi
   rm -rf "${STAGE}"
   echo "[build] Cached archive -> ${ARCHIVE}"
-  echo "[build] Updated pointer -> ${CACHE_DIR}/latest-sm${ARCH}.tar.gz"
+  echo "[build] Updated pointer -> ${CACHE_DIR}/latest-sm${ARCH_TAG}.tar.gz"
 fi

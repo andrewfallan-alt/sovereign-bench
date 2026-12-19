@@ -728,7 +728,8 @@ def _json_tasks() -> list[EvalTask]:
             user_prompt=(
                 "Extract the 3 GPU runs into JSON with exact schema:\n"
                 "`{\"runs\": [{\"gpu\": str, \"decode_tps\": float, \"prefill_tps\": float|null, \"vram_gib\": float}]}`.\n"
-                "Normalize MiB to GiB via `MiB / 1024` rounded to 2 decimals; keep order as listed.\n\n"
+                "Strip parenthetical notes such as `(250W cap)` from `gpu`; "
+                "normalize MiB to GiB via `MiB / 1024` rounded to 2 decimals; keep order as listed.\n\n"
                 "Raw note:\n"
                 "- RTX 3090 (250W cap): 43.7 tok/s gen, prompt ~1642 tok/s, peaked at 19456 MiB VRAM.\n"
                 "- Colab L4: hit 11.85 tk/s decode (didn't log prefill), used 21.40 GiB.\n"

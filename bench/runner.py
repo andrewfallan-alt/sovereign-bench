@@ -294,6 +294,8 @@ def run_single_task(
         "completion_tokens": usage.get("completion_tokens") or timings.get("predicted_n"),
         "reasoning_chars": len(reasoning_text),
         "answer_chars": len(raw_content),
+        "prompt_ms": timings.get("prompt_ms"),
+        "predicted_ms": timings.get("predicted_ms"),
         "prompt_tps": timings.get("prompt_per_second"),
         "decode_tps": timings.get("predicted_per_second"),
         "draft_n": draft_n,
@@ -313,6 +315,8 @@ def summarize_preset_runs(
     passed = sum(1 for r in task_results if r["passed"])
     total_wall = sum(r["wall_sec"] for r in task_results)
     total_comp_tok = sum(r["completion_tokens"] or 0 for r in task_results)
+    prompt_ms_vals = [r["prompt_ms"] for r in task_results if isinstance(r.get("prompt_ms"), (int, float))]
+    pred_ms_vals = [r["predicted_ms"] for r in task_results if isinstance(r.get("predicted_ms"), (int, float))]
     decode_vals = [r["decode_tps"] for r in task_results if isinstance(r.get("decode_tps"), (int, float))]
     prefill_vals = [r["prompt_tps"] for r in task_results if isinstance(r.get("prompt_tps"), (int, float))]
     vram_vals = [r["vram_used_mib"] for r in task_results if isinstance(r.get("vram_used_mib"), (int, float))]
@@ -326,6 +330,7 @@ def summarize_preset_runs(
             c_pass = sum(1 for r in sub if r["passed"])
             by_cat[cat] = {"passed": c_pass, "total": len(sub), "rate": round(c_pass / len(sub), 4)}
 
+    avg_sec_task = round(total_wall / total, 2) if total > 0 else None
     sec_per_solved = round(total_wall / passed, 2) if passed > 0 else None
     tok_per_solved = round(total_comp_tok / passed, 1) if passed > 0 else None
     cu_per_100 = round((sec_per_solved * 100.0 / 3600.0) * est_cu_per_hr, 3) if sec_per_solved is not None else None
@@ -338,6 +343,9 @@ def summarize_preset_runs(
         "pass_rate": round(passed / total, 4) if total else 0.0,
         "by_category": by_cat,
         "total_wall_sec": round(total_wall, 2),
+        "avg_sec_per_task": avg_sec_task,
+        "total_prompt_ms": round(sum(prompt_ms_vals), 1) if prompt_ms_vals else None,
+        "total_predicted_ms": round(sum(pred_ms_vals), 1) if pred_ms_vals else None,
         "sec_per_solved_task": sec_per_solved,
         "tokens_per_solved_task": tok_per_solved,
         "median_decode_tps": round(statistics.median(decode_vals), 2) if decode_vals else None,
@@ -387,13 +395,16 @@ def run_context_cliff(
                 "found_key": "88421" in content,
                 "wall_sec": round(time.perf_counter() - t0, 2),
                 "prompt_tokens": usage.get("prompt_tokens") or timings.get("prompt_n"),
+                "prompt_ms": timings.get("prompt_ms"),
+                "predicted_ms": timings.get("predicted_ms"),
                 "prompt_tps": timings.get("prompt_per_second"),
                 "decode_tps": timings.get("predicted_per_second"),
                 "vram_used_mib": gpu.get("vram_used_mib"),
             })
             print(
                 f"  [cliff] {ctx_len} tok -> ok={rows[-1]['found_key']} "
-                f"prefill={rows[-1]['prompt_tps']} decode={rows[-1]['decode_tps']} "
+                f"prefill={rows[-1]['prompt_tps']} ({rows[-1]['prompt_ms']}ms) "
+                f"decode={rows[-1]['decode_tps']} ({rows[-1]['predicted_ms']}ms) "
                 f"vram={rows[-1]['vram_used_mib']} MiB",
                 flush=True,
             )
@@ -495,9 +506,12 @@ def main() -> int:
                     break
                 r = run_single_task(base_url, args.api_key, task, overrides, args.req_timeout, args.max_tokens_cap)
                 t_rows.append(r)
+                pm = f"{r['prompt_ms']:.0f}ms" if isinstance(r.get("prompt_ms"), (int, float)) else "—"
+                dm = f"{r['predicted_ms']:.0f}ms" if isinstance(r.get("predicted_ms"), (int, float)) else "—"
                 print(
                     f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'} "
-                    f"({r['wall_sec']}s, decode={r['decode_tps']} tok/s) {'' if r['passed'] else r['reason'][:120]}",
+                    f"({r['wall_sec']}s, prefill={pm}, decode={dm} @ {r['decode_tps']} tok/s) "
+                    f"{'' if r['passed'] else r['reason'][:120]}",
                     flush=True,
                 )
             summary = summarize_preset_runs(args.label, t_rows)
@@ -577,9 +591,12 @@ def main() -> int:
                         break
                     r = run_single_task(base_url, "", task, preset.request_overrides, args.req_timeout, args.max_tokens_cap)
                     t_rows.append(r)
+                    pm = f"{r['prompt_ms']:.0f}ms" if isinstance(r.get("prompt_ms"), (int, float)) else "—"
+                    dm = f"{r['predicted_ms']:.0f}ms" if isinstance(r.get("predicted_ms"), (int, float)) else "—"
                     print(
                         f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'} "
-                        f"({r['wall_sec']}s, decode={r['decode_tps']} tok/s) {'' if r['passed'] else r['reason'][:120]}",
+                        f"({r['wall_sec']}s, prefill={pm}, decode={dm} @ {r['decode_tps']} tok/s) "
+                        f"{'' if r['passed'] else r['reason'][:120]}",
                         flush=True,
                     )
                 summary = summarize_preset_runs(pid, t_rows, est_cu_per_hr=preset.est_cu_per_hr)
