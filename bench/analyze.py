@@ -129,48 +129,169 @@ def render_plot(eval_rows: list[dict[str, Any]], cliff_runs: list[dict[str, Any]
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
+        from matplotlib.lines import Line2D
     except Exception:
         return False
 
+    # Exclude partial / budget-capped runs (e.g. 2/2) when full-suite runs (e.g. 24/24) exist
+    max_total = max((r.get("total") or 0) for r in eval_rows) if eval_rows else 0
+    plot_rows = [
+        r for r in eval_rows
+        if r.get("sec_per_solved_task") is not None and (max_total <= 4 or (r.get("total") or 0) >= max_total)
+    ]
+
     panels = 2 if cliff_runs else 1
-    fig, axes = plt.subplots(1, panels, figsize=(7 * panels, 5.2), dpi=160)
+    fig, axes = plt.subplots(1, panels, figsize=(7.6 * panels, 5.6), dpi=180)
+    fig.patch.set_facecolor("#ffffff")
     if panels == 1:
         axes = [axes]
 
     ax = axes[0]
-    for r in eval_rows:
-        x = r.get("sec_per_solved_task")
-        y = (r.get("pass_rate") or 0.0) * 100.0
-        if x is None:
-            continue
-        if r["preset_id"].startswith("ttc_"):
+    ax.set_facecolor("#f8fafc")
+
+    # Build display labels (disambiguate cached vs uncached duplicate preset IDs)
+    id_counts: dict[str, int] = {}
+    for r in plot_rows:
+        pid = r["preset_id"]
+        id_counts[pid] = id_counts.get(pid, 0) + 1
+
+    points: list[tuple[float, float, str, str]] = []
+    for r in plot_rows:
+        x = float(r["sec_per_solved_task"])
+        y = float(r.get("pass_rate") or 0.0) * 100.0
+        pid = r["preset_id"]
+        lbl = pid
+        if id_counts.get(pid, 0) > 1:
+            src = str(r.get("source_file") or "").lower()
+            lbl = f"{pid} (cache=T)" if "cached" in src else f"{pid} (cache=F)"
+        if pid.startswith("ttc_"):
             color = "#f59e0b"
-        elif r["preset_id"].startswith("muse"):
-            color = "#38bdf8"
+        elif pid.startswith("muse"):
+            color = "#0284c7"
         else:
             color = "#10b981"
-        ax.scatter(x, y, s=90, color=color, edgecolors="#0f172a", zorder=4)
-        ax.annotate(r["preset_id"], (x, y), xytext=(6, 4), textcoords="offset points", fontsize=8)
-    ax.set_xlabel("Wall-Clock Seconds per Solved Task (lower is faster)")
-    ax.set_ylabel("Deterministic Pass Rate (%)")
-    ax.set_title("24 GB Single-GPU Compute Multiplier Pareto")
-    ax.grid(True, alpha=0.3)
+        points.append((x, y, lbl, color))
+
+    # Draw Pareto frontier (lower x, higher y is better)
+    if points:
+        sorted_pts = sorted(points, key=lambda p: (p[0], -p[1]))
+        frontier: list[tuple[float, float]] = []
+        best_y = -1.0
+        for px, py, _lbl, _col in sorted_pts:
+            if py > best_y + 1e-6:
+                frontier.append((px, py))
+                best_y = py
+        if len(frontier) >= 2:
+            ax.plot(
+                [p[0] for p in frontier],
+                [p[1] for p in frontier],
+                linestyle="--",
+                linewidth=1.5,
+                color="#64748b",
+                alpha=0.75,
+                zorder=2,
+                label="Pareto frontier",
+            )
+
+    for px, py, _lbl, color in points:
+        ax.scatter(px, py, s=95, color=color, edgecolors="#0f172a", linewidths=1.1, zorder=4)
+
+    # Collision-free label placement: group points by similar y-band and fan offsets cleanly
+    points_by_xy = sorted(points, key=lambda p: (-round(p[1], 1), p[0]))
+    placed_boxes: list[tuple[float, float]] = []
+    xs_all = [p[0] for p in points] or [10.0, 60.0]
+    ys_all = [p[1] for p in points] or [70.0, 100.0]
+    x_min, x_max = min(xs_all), max(xs_all)
+    y_min, y_max = min(ys_all), max(ys_all)
+    x_span = max(x_max - x_min, 10.0)
+    y_span = max(y_max - y_min, 10.0)
+    ax.set_xlim(max(0.0, x_min - x_span * 0.10), x_max + x_span * 0.34)
+    ax.set_ylim(max(0.0, y_min - y_span * 0.16), min(104.5, y_max + y_span * 0.28))
+
+    # Group points into horizontal bands (within 2.0% pass rate)
+    bands: list[list[tuple[float, float, str, str]]] = []
+    for pt in points_by_xy:
+        if not bands or abs(pt[1] - bands[-1][0][1]) > 2.0:
+            bands.append([pt])
+        else:
+            bands[-1].append(pt)
+
+    for band in bands:
+        band.sort(key=lambda p: p[0])
+        n = len(band)
+        if n == 1:
+            px, py, lbl, _c = band[0]
+            dx = 8 if px < x_max - x_span * 0.18 else -8
+            ha = "left" if dx > 0 else "right"
+            ax.annotate(
+                lbl, (px, py), xytext=(dx, 6), textcoords="offset points",
+                fontsize=7.8, ha=ha, va="bottom", color="#0f172a",
+                bbox=dict(boxstyle="round,pad=0.2", fc="#ffffff", ec="#cbd5e1", alpha=0.92),
+                arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.7),
+                zorder=5,
+            )
+            continue
+
+        # Fan multi-point bands vertically (above & below) so zero labels overlap
+        y_offsets_pts = []
+        if n == 2:
+            # Put lower-band 2-point labels below so they never collide with the band above
+            y_offsets_pts = [-18, -18] if band[0][1] < 85.0 else [16, -20]
+        elif n == 3:
+            y_offsets_pts = [26, -18, 12]
+        else:
+            # Alternate well-spaced rows above and below the shared y line
+            above = [14 + 17 * i for i in range((n + 1) // 2)]
+            below = [-(18 + 17 * i) for i in range(n // 2)]
+            # Order from left-most x to right-most x: top-most for leftmost, descending/alternating
+            for i in range(n):
+                if i % 2 == 0:
+                    y_offsets_pts.append(above.pop())
+                else:
+                    y_offsets_pts.append(below.pop(0))
+
+        for idx, (px, py, lbl, _c) in enumerate(band):
+            dy = y_offsets_pts[idx]
+            dx = 8 + (idx % 2) * 6
+            va = "bottom" if dy > 0 else "top"
+            ax.annotate(
+                lbl, (px, py), xytext=(dx, dy), textcoords="offset points",
+                fontsize=7.5, ha="left", va=va, color="#0f172a",
+                bbox=dict(boxstyle="round,pad=0.2", fc="#ffffff", ec="#cbd5e1", alpha=0.94),
+                arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.75, shrinkA=0, shrinkB=4),
+                zorder=5,
+            )
+
+    legend_handles = [
+        Line2D([0], [0], marker="o", color="w", label="Adaptive TTC (Lane 2)", markerfacecolor="#f59e0b", markeredgecolor="#0f172a", markersize=7),
+        Line2D([0], [0], marker="o", color="w", label="Muse 1.5 + DFlash-2", markerfacecolor="#0284c7", markeredgecolor="#0f172a", markersize=7),
+        Line2D([0], [0], marker="o", color="w", label="Qwen 4 35B-A3B", markerfacecolor="#10b981", markeredgecolor="#0f172a", markersize=7),
+    ]
+    ax.legend(handles=legend_handles, loc="lower left", fontsize=7.8, frameon=True, facecolor="#ffffff", edgecolor="#cbd5e1")
+    ax.set_xlabel("Wall-Clock Seconds per Solved Task (lower is faster)", fontsize=9.5)
+    ax.set_ylabel("Deterministic Pass Rate (%)", fontsize=9.5)
+    ax.set_title("24 GB Single-GPU Compute Multiplier Pareto (Full 24-Task Runs)", fontsize=10.5, fontweight="bold")
+    ax.grid(True, alpha=0.35, color="#cbd5e1")
 
     if cliff_runs:
         ax2 = axes[1]
-        for run in cliff_runs:
+        ax2.set_facecolor("#f8fafc")
+        palette = ["#0284c7", "#f59e0b", "#10b981", "#8b5cf6"]
+        for i, run in enumerate(cliff_runs):
             xs = [pt["target_tokens"] / 1000.0 for pt in run["rows"] if pt.get("ok") and pt.get("decode_tps")]
             ys = [pt["decode_tps"] for pt in run["rows"] if pt.get("ok") and pt.get("decode_tps")]
             if xs:
-                ax2.plot(xs, ys, marker="o", label=run["preset_id"])
-        ax2.set_xlabel("Context Length (K tokens)")
-        ax2.set_ylabel("Decode Speed (tok/s)")
-        ax2.set_title("Context-Length Decode Cliff")
-        ax2.grid(True, alpha=0.3)
-        ax2.legend(fontsize=8)
+                ax2.plot(xs, ys, marker="o", linewidth=2.0, markersize=6, color=palette[i % len(palette)], label=run["preset_id"])
+                for xk, yk in zip(xs, ys):
+                    ax2.annotate(f"{yk:.1f}", (xk, yk), xytext=(0, 6), textcoords="offset points", ha="center", fontsize=7.5, color="#334155")
+        ax2.set_xlabel("Context Length (K tokens)", fontsize=9.5)
+        ax2.set_ylabel("Decode Speed (tok/s)", fontsize=9.5)
+        ax2.set_title("Context-Length Decode Cliff (q8_0 vs q4_0 KV)", fontsize=10.5, fontweight="bold")
+        ax2.grid(True, alpha=0.35, color="#cbd5e1")
+        ax2.legend(fontsize=8, frameon=True, facecolor="#ffffff", edgecolor="#cbd5e1")
 
-    fig.tight_layout()
-    fig.savefig(out_png)
+    fig.tight_layout(pad=1.6)
+    fig.savefig(out_png, bbox_inches="tight")
     plt.close(fig)
     return True
 
