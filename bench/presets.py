@@ -185,6 +185,29 @@ PRESETS: dict[str, MatrixPreset] = {
         hf_files=("Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf", "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"),
         default_ctx=32768,
     ),
+    "muse15_dflash_q4kv_low": MatrixPreset(
+        id="muse15_dflash_q4kv_low",
+        model_family="muse",
+        model_subdir="muse-glimmer-1.5-30b",
+        description="Muse Glimmer 1.5 30B + DFlash-2 Q4_K_M | q4_0 KV | low reasoning",
+        server_flags=(
+            "-ngl", "999", "-ngld", "999", "-fa", "on", "-np", "1",
+            "-ctk", "q4_0", "-ctv", "q4_0", "--no-mmproj",
+            "--spec-type", "draft-dflash2", "--spec-draft-n-max", "15",
+            "--temp", "1.0", "--top-p", "0.95", "--top-k", "64",
+        ),
+        requires_flags=("--spec-type", "-md", "dflash"),
+        draft_glob="dflash",
+        request_overrides={
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 64,
+            "chat_template_kwargs": {"reasoning_effort": "low"},
+        },
+        hf_repo="unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        hf_files=("Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf", "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"),
+        default_ctx=65536,
+    ),
     "muse15_dflash_q4kv_med": MatrixPreset(
         id="muse15_dflash_q4kv_med",
         model_family="muse",
@@ -238,15 +261,15 @@ PRESETS: dict[str, MatrixPreset] = {
         id="qwen4_q8kv_think",
         model_family="qwen4",
         model_subdir="qwen4-35b-a3b",
-        description="Qwen 4 35B-A3B (CPU n-gram) | plain decode | q8_0 KV | thinking ON",
+        description="Qwen 4 35B-A3B (CPU n-gram, ncmoe=10) | plain decode | q8_0 KV | thinking ON",
         server_flags=(
             "-ngl", "999", "-fa", "on", "-np", "1",
             "--load-mode", "mmap", "--lazy-mode", "on",
-            "-ot", "per_layer_token_embd=CPU",
+            "-ot", "per_layer_token_embd=CPU", "-ncmoe", "10",
             "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmproj",
             "--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
         ),
-        requires_flags=("-ot",),
+        requires_flags=("-ot", "-ncmoe"),
         request_overrides={
             "temperature": 1.0,
             "top_p": 0.95,
@@ -259,16 +282,16 @@ PRESETS: dict[str, MatrixPreset] = {
         id="qwen4_q8kv_nothink",
         model_family="qwen4",
         model_subdir="qwen4-35b-a3b",
-        description="Qwen 4 35B-A3B (CPU n-gram) | plain decode | q8_0 KV | thinking OFF",
+        description="Qwen 4 35B-A3B (CPU n-gram, ncmoe=10) | plain decode | q8_0 KV | thinking OFF",
         server_flags=(
             "-ngl", "999", "-fa", "on", "-np", "1",
             "--load-mode", "mmap", "--lazy-mode", "on",
-            "-ot", "per_layer_token_embd=CPU",
+            "-ot", "per_layer_token_embd=CPU", "-ncmoe", "10",
             "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmproj",
             "--temp", "0.7", "--top-p", "0.80", "--top-k", "20",
             "--presence-penalty", "1.5",
         ),
-        requires_flags=("-ot",),
+        requires_flags=("-ot", "-ncmoe"),
         request_overrides={
             "temperature": 0.7,
             "top_p": 0.80,
@@ -282,16 +305,16 @@ PRESETS: dict[str, MatrixPreset] = {
         id="qwen4_mtp_think",
         model_family="qwen4",
         model_subdir="qwen4-35b-a3b",
-        description="Qwen 4 35B-A3B (CPU n-gram) + MTP speculative | q8_0 KV | thinking ON",
+        description="Qwen 4 35B-A3B (CPU n-gram, ncmoe=12) + MTP speculative | q8_0 KV | thinking ON",
         server_flags=(
             "-ngl", "999", "-fa", "on", "-np", "1",
             "--load-mode", "mmap", "--lazy-mode", "on",
-            "-ot", "per_layer_token_embd=CPU",
+            "-ot", "per_layer_token_embd=CPU", "-ncmoe", "12",
             "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmproj",
             "--spec-type", "draft-mtp", "--spec-draft-n-max", "3",
             "--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
         ),
-        requires_flags=("-ot", "--spec-type"),
+        requires_flags=("-ot", "-ncmoe", "--spec-type"),
         draft_glob="mtp",
         draft_optional=True,
         request_overrides={
@@ -306,15 +329,15 @@ PRESETS: dict[str, MatrixPreset] = {
         id="qwen4_q4kv_think",
         model_family="qwen4",
         model_subdir="qwen4-35b-a3b",
-        description="Qwen 4 35B-A3B (CPU n-gram) | q4_0 Hadamard KV | thinking ON",
+        description="Qwen 4 35B-A3B (CPU n-gram, ncmoe=12) | q4_0 Hadamard KV | thinking ON",
         server_flags=(
             "-ngl", "999", "-fa", "on", "-np", "1",
             "--load-mode", "mmap", "--lazy-mode", "on",
-            "-ot", "per_layer_token_embd=CPU",
+            "-ot", "per_layer_token_embd=CPU", "-ncmoe", "12",
             "-ctk", "q4_0", "-ctv", "q4_0", "--no-mmproj",
             "--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
         ),
-        requires_flags=("-ot",),
+        requires_flags=("-ot", "-ncmoe"),
         request_overrides={
             "temperature": 1.0,
             "top_p": 0.95,
@@ -330,6 +353,7 @@ DEFAULT_SWEEP = [
     "muse15_q8kv_med",
     "muse15_q8kv_xhigh",
     "muse15_dflash_low",
+    "muse15_dflash_q4kv_low",
     "muse15_dflash_med",
     "muse15_dflash_xhigh",
     "qwen4_q8kv_nothink",
@@ -376,6 +400,8 @@ def probe_llama_server(llama_bin: Path) -> dict[str, Any]:
         "--lazy-mode",
         "--no-mmproj",
         "-ot",
+        "-ncmoe",
+        "--n-cpu-moe",
     )
     for flag in check_flags:
         info["flags"][flag] = flag in help_text
@@ -386,7 +412,7 @@ def probe_llama_server(llama_bin: Path) -> dict[str, Any]:
     spec_lines = [
         ln.strip()
         for ln in help_text.splitlines()
-        if any(k in ln.lower() for k in ("dflash", "mtp", "spec-type", "cache-type-k-swa"))
+        if any(k in ln.lower() for k in ("dflash", "mtp", "spec-type", "cache-type-k-swa", "ncmoe", "n-cpu-moe"))
     ]
     info["spec_types_hint"] = spec_lines[:15]
     return info

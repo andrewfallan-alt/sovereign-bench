@@ -11,18 +11,19 @@ Raw `tok/s` is a misleading metric for reasoning models and sparse MoEs:
 `sovereign-bench` measures what actually matters at `batch=1` on 24 GB VRAM:
 1. **Wall-clock seconds per verified solved task** (`sec_per_solved_task`), alongside **`total_wall_sec`** and **`avg_sec_per_task`** (so a single pass/fail swing never obscures raw speedups)
 2. **Exact prefill vs. decode breakdown** (`timings.prompt_ms` and `timings.predicted_ms`)
-3. **Completion tokens per verified solved task** (`tokens_per_solved_task`)
-4. **Deterministic pass rate** across coding, strict JSON, long-context multi-hop, and calibration traps (zero LLM-as-judge)
-5. **Context-length decode cliff** (`4K -> 128K`) and **peak VRAM** (`nvidia-smi`)
-6. **Speculative acceptance rate** (`draft_n_accepted / draft_n`) and **estimated cost/energy per 100 solved tasks**
+3. **Truncation tracking** (`finish_reason == "length"` -> `truncated_count` / `Trunc` column) to separate genuine reasoning failures from `max_tokens` cutoffs
+4. **Completion tokens per verified solved task** (`tokens_per_solved_task`)
+5. **Deterministic pass rate** across coding, strict JSON, long-context multi-hop, and calibration traps (zero LLM-as-judge)
+6. **Context-length decode cliff** (`4K -> 128K`) and **peak VRAM** (`nvidia-smi`)
+7. **Speculative acceptance rate** (`draft_n_accepted / draft_n`) and **estimated cost/energy per 100 solved tasks**
 
 ## Repository Layout
 
 ```text
 sovereign-bench/
 ├── bench/
-│   ├── presets.py           # 13 presets (Muse 1.5 plain/DFlash-2/low/DEV=0/q4_0-KV/hybrid-KV;
-│   │                        # Qwen 4 CPU n-gram/MTP/q4_0-KV) + flag prober + multi-shard GGUF discovery
+│   ├── presets.py           # 14 presets (Muse 1.5 plain/DFlash-2/low/DEV=0/q4_0-KV/hybrid-KV;
+│   │                        # Qwen 4 CPU n-gram + -ncmoe 10/12, MTP, q4_0-KV) + flag prober + multi-shard GGUF discovery
 │   ├── tasks.py             # 24 deterministic tasks (8 coding, 6 JSON, 5 long-ctx, 5 calibration)
 │   ├── graders.py           # Isolated subprocess Python test runner, strict JSON diff, calibration grader
 │   ├── runner.py            # probe | eval (--smoke) | context-cliff; --endpoint or --manage-server
@@ -62,12 +63,12 @@ Point `bench/runner.py` directly at any local `llama-server` (`http://127.0.0.1:
 python .\bench\runner.py `
   --endpoint "https://<session>.trycloudflare.com" `
   --api-key "sk-sov-..." `
-  --label "muse15_dflash_med" `
-  --reasoning-effort medium `
+  --label "muse15_dflash_q4kv_low" `
+  --reasoning-effort low `
   --smoke `
-  --out .\results\smoke_muse15_dflash_med.json
+  --out .\results\smoke_muse15_dflash_q4kv_low.json
 
-# Full 24-task evaluation
+# Full 24-task evaluation (coding defaults to max_tokens=8192; pass --coding-max-tokens 2048 for tight-budget comparison)
 python .\bench\runner.py `
   --endpoint "https://<session>.trycloudflare.com" `
   --api-key "sk-sov-..." `
@@ -86,6 +87,8 @@ python .\bench\runner.py `
 
 ## 4. Managed Multi-Preset Matrix Sweep
 
+> **Calibration note:** `_build_haystack()` uses `approx_tokens // 59` (calibrated on `llama.cpp a537792` L4 where `// 22` produced `~58.4–59.2` real tokens/line). Earlier runs generated before this calibration (e.g. `eval_l4_muse.json`) exercised `~21K` real tokens per `longctx` task — pass `--longctx-tokens 21000` if comparing wall times apples-to-apples against those runs.
+
 Inside a Colab L4 notebook (with Drive mounted) or on a local Linux 24 GB GPU box:
 
 ```bash
@@ -96,12 +99,21 @@ python3 bench/runner.py --mode probe \
   --out /content/outputs/probe.json
 
 # Full managed matrix sweep (incremental JSON checkpoints + hard wall-clock budget)
+# Default --max-tokens-cap is 12288 (0 disables cap); coding tasks default to 8192.
 python3 bench/runner.py --mode eval --manage-server \
   --llama-bin /content/llama.cpp/build/bin/llama-server \
   --model-dir /content/drive/MyDrive/SovereignAI/models \
-  --presets muse15_q8kv_low,muse15_q8kv_med,muse15_q8kv_xhigh,muse15_dflash_low,muse15_dflash_med,muse15_dflash_xhigh,qwen4_q8kv_nothink,qwen4_q8kv_think,qwen4_mtp_think \
+  --presets muse15_dflash_low,muse15_dflash_q4kv_low,muse15_dflash_med,muse15_dflash_xhigh,qwen4_q8kv_nothink,qwen4_q8kv_think,qwen4_mtp_think \
   --max-run-minutes 45 \
   --out /content/outputs/eval_l4_matrix.json
+
+# Qwen 4 24 GB L4 comparison burst (-ncmoe 10 for q8_0 32K, -ncmoe 12 for MTP / q4_0 64K)
+python3 bench/runner.py --mode eval --manage-server \
+  --llama-bin /content/llama.cpp/build/bin/llama-server \
+  --model-dir /content/drive/MyDrive/SovereignAI/models \
+  --presets qwen4_q8kv_nothink,qwen4_q8kv_think,qwen4_mtp_think,qwen4_q4kv_think \
+  --max-run-minutes 45 \
+  --out /content/outputs/eval_l4_qwen4.json
 
 # Compressed-KV context-cliff comparison (q8_0 vs q4_0)
 python3 bench/runner.py --mode context-cliff --manage-server \

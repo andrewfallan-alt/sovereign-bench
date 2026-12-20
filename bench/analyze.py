@@ -26,6 +26,12 @@ def load_summaries(paths: list[Path]) -> tuple[list[dict[str, Any]], list[dict[s
                     tot = row.get("total")
                     if isinstance(tw, (int, float)) and isinstance(tot, (int, float)) and tot > 0:
                         row["avg_sec_per_task"] = round(tw / tot, 2)
+                if row.get("truncated_count") is None and isinstance(run.get("tasks"), list):
+                    tasks_list = run["tasks"]
+                    tc = sum(1 for t in tasks_list if t.get("truncated") or t.get("finish_reason") == "length")
+                    tot_t = row.get("total") or len(tasks_list)
+                    row["truncated_count"] = tc
+                    row["trunc_rate"] = round(tc / tot_t, 4) if tot_t else 0.0
                 row["source_file"] = p.name
                 row["gpu"] = gpu_name
                 eval_rows.append(row)
@@ -67,12 +73,14 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
     )
 
     lines = [
-        "| Preset | Pass | Coding | JSON | LongCtx | Calib | Total Wall | Avg Sec/Task | Sec / Solved | Tok / Solved | Prefill / Decode | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Preset | Pass | Coding | JSON | LongCtx | Calib | Trunc | Total Wall | Avg Sec/Task | Sec / Solved | Tok / Solved | Prefill / Decode | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in ordered:
         bc = r.get("by_category") or {}
         cat_str = lambda k: f"{bc[k]['passed']}/{bc[k]['total']}" if k in bc else "—"
+        tc = r.get("truncated_count")
+        trunc_str = f"{tc}/{r['total']}" if isinstance(tc, int) else "—"
         avg_sec = r.get("avg_sec_per_task")
         if avg_sec is None and isinstance(r.get("total_wall_sec"), (int, float)) and r.get("total"):
             avg_sec = round(r["total_wall_sec"] / r["total"], 2)
@@ -81,6 +89,7 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
         lines.append(
             f"| `{r['preset_id']}` | **{r['passed']}/{r['total']}** ({r['pass_rate']*100:.0f}%) "
             f"| {cat_str('coding')} | {cat_str('json')} | {cat_str('longctx')} | {cat_str('calibration')} "
+            f"| {trunc_str} "
             f"| {fmt(r.get('total_wall_sec'), 's')} | {fmt(avg_sec, 's')} "
             f"| **{fmt(r.get('sec_per_solved_task'), 's')}** | {fmt(r.get('tokens_per_solved_task'))} "
             f"| {_fmt_prefill_decode(r)} "
@@ -93,6 +102,7 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
 def write_csv(eval_rows: list[dict[str, Any]], out_csv: Path) -> None:
     fields = [
         "preset_id", "gpu", "passed", "total", "pass_rate",
+        "truncated_count", "trunc_rate",
         "total_wall_sec", "avg_sec_per_task", "total_prompt_ms", "total_predicted_ms",
         "sec_per_solved_task", "tokens_per_solved_task",
         "median_decode_tps", "median_prefill_tps", "spec_acceptance_rate",

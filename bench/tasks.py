@@ -51,7 +51,7 @@ def _coding_tasks() -> list[EvalTask]:
                 "- Merge overlapping or touching clipped intervals (`[1, 3)` and `[3, 5)` merge into `[1, 5)`).\n"
                 "- Return `(merged, gaps)` where `gaps` are the uncovered half-open intervals within `[lo, hi)` in ascending order."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -107,7 +107,7 @@ def merge_and_gaps(intervals: list[tuple[int, int]], window: tuple[int, int]) ->
                 "- Otherwise compute modified z-score `z = 0.6745 * abs(values[i] - m) / mad` and mark `True` iff `z > threshold`.\n"
                 "- Raise `ValueError` if `window < 1`."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -158,7 +158,7 @@ def rolling_mad_outliers(values: list[float], window: int, threshold: float = 3.
                 "- `get(self, key, default=None)`: if missing or expired (`now >= expires_at`), delete it if present and return `default`. Otherwise mark as most-recently-used and return value.\n"
                 "- `__len__(self) -> int`: returns count of currently non-expired entries (purging expired ones)."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -239,7 +239,7 @@ class TTLCache:
                 "- Standard cron rule: if BOTH `dom` and `dow` are restricted (neither is `*`), match if EITHER `dom` OR `dow` matches; otherwise both must match.\n"
                 "- Raise `ValueError` on invalid syntax or out-of-range values."
             ),
-            max_tokens=2560,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -335,7 +335,7 @@ def next_cron_match(expr: str, after: tuple[int, int, int, int, int]) -> tuple[i
                 "- If multiple critical paths tie for maximum duration, return the lexicographically smallest `path` (standard Python list-of-str comparison).\n"
                 "- Raise `ValueError` if any dependency ID is unknown, any task ID is duplicated, any duration < 0, or a cycle exists. For empty input return `(0, [])`."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -426,7 +426,7 @@ def critical_path(tasks: list[tuple[str, int, list[str]]]) -> tuple[int, list[st
                 "- Literals: single-quoted strings `'abc'`, ints/floats (including negative), `TRUE`/`FALSE`.\n"
                 "- Null semantics: if `row.get(col)` is `None`, any comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`) evaluates to `False` (only `IS NULL` is `True`)."
             ),
-            max_tokens=2560,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -585,7 +585,7 @@ def eval_where(expr: str, row: dict) -> bool:
                 "- Allow ONLY IF BOTH global bucket AND tenant bucket have `>= cost` (tolerance `1e-9`). If allowed, deduct `cost` from BOTH. If denied, deduct from NEITHER (atomic!).\n"
                 "- Return list of booleans matching `events`."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "test_code": """
@@ -645,7 +645,7 @@ def simulate_rate_limiter(
                 "- Preserve empty trailing fields on a row (e.g. `a,b,` -> `[['a', 'b', '']]`).\n"
                 "- Ignore a single trailing newline at EOF (`a,b\\n` -> `[['a', 'b']]`). Empty input returns `[]`."
             ),
-            max_tokens=2048,
+            max_tokens=8192,
             grader_spec={
                 "type": "python_test",
                 "forbid_imports": ["csv"],
@@ -950,7 +950,8 @@ def _build_haystack(
 ) -> str:
     """Generate deterministic structured telemetry filler with needles placed at fractional depths."""
     rng = random.Random(seed)
-    target_lines = max(40, approx_tokens // 22)
+    # Calibrated on llama.cpp a537792 (L4): ~58.4-59.2 real tokens/line (4096->10,303, 16384->42,814 at // 22)
+    target_lines = max(40, approx_tokens // 59)
     regions = ("eu-west-2", "us-central-1", "ap-northeast-1", "uk-highlands-1")
     states = ("NOMINAL", "IDLE", "WARMING", "SYNCED")
     lines: list[str] = []
