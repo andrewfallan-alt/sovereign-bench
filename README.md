@@ -1,12 +1,12 @@
 # sovereign-bench
 
-Reproducible, zero-LLM-judge benchmark harness for measuring **real inference-side compute multipliers on a single 24 GB GPU** (`Colab L4`, `RTX 3090`, `RTX 4090`) via `llama.cpp`.
+Reproducible, zero-LLM-judge benchmark harness for measuring **real inference-side compute multipliers on a single 24 GB GPU** (`Colab L4`, `RTX 3090`, `RTX 4090`) via `llama.cpp` — plus a zero-dependency **Lane 2 adaptive test-time compute proxy** (`low -> verify -> med`).
 
 ## Why This Exists
 
 Raw `tok/s` is a misleading metric for reasoning models and sparse MoEs:
-- A dense 30B model (`Muse Glimmer 1.5 30B`) with **`DFlash-2`** speculative decoding may generate fewer tokens/sec than a 3B-active MoE (`Qwen 4 35B-A3B`), yet burn **~68% fewer thinking tokens** per solved task.
-- Conversely, running at default `xhigh` reasoning effort can waste huge wall-clock time on routine prompts compared to `low` / `medium` effort.
+- A dense 30B model (`Muse Glimmer 1.5 30B`) with **`DFlash-2`** speculative decoding runs at **67–72 tok/s** inside **17.0–17.4 GiB VRAM** on an L4 (`5.20x` decode speedup vs plain `15.6 tok/s`), burning far fewer tokens per solved task than `Qwen 4 35B-A3B`.
+- Running at default `xhigh` reasoning effort wastes wall-clock time and lowers speculative acceptance (`34.9% -> 20.8%`), whereas `low` solves **21/24 (88%)** at **~0.49 CU/100** vs `med`'s **23/24 (96%, 8/8 coding)** at **~1.03 CU/100**.
 
 `sovereign-bench` measures what actually matters at `batch=1` on 24 GB VRAM:
 1. **Wall-clock seconds per verified solved task** (`sec_per_solved_task`), alongside **`total_wall_sec`** and **`avg_sec_per_task`** (so a single pass/fail swing never obscures raw speedups)
@@ -27,20 +27,26 @@ sovereign-bench/
 │   ├── tasks.py             # 24 deterministic tasks (8 coding, 6 JSON, 5 long-ctx, 5 calibration)
 │   ├── graders.py           # Isolated subprocess Python test runner, strict JSON diff, calibration grader
 │   ├── runner.py            # probe | eval (--smoke) | context-cliff; --endpoint or --manage-server
-│   └── analyze.py           # Markdown leaderboard + CSV + 2-panel Pareto & context-cliff PNG
+│   ├── eval_ttc.py          # Lane 2 2-mode evaluator (unassisted vs test_verified, feedback vs clean retry)
+│   └── analyze.py           # Markdown leaderboard (+ conditional Esc col) + CSV + 2-panel Pareto PNG
+├── ttc/
+│   ├── gates.py             # Zero-GPU deterministic gates (trunc, fence, JSON, AST, opt-in sandboxed tests)
+│   └── proxy.py             # OpenAI-compatible adaptive proxy on 127.0.0.1:9932 -> upstream llama-server
 ├── scripts/
 │   ├── build_llama_sm89.sh  # Build & cache CUDA sm80;89 llama-server from ggml-org/llama.cpp
 │   └── run-l4-bench.ps1     # Windows PowerShell wrapper for headless Colab L4 bursts via colab-job.ps1
 └── tests/
-    └── test_harness.py      # Zero-GPU offline self-test (24/24 references + negative graders + discovery)
+    ├── test_harness.py      # Zero-GPU offline self-test (Lane 1: 24/24 refs + negative graders + discovery)
+    └── test_ttc.py          # Zero-GPU offline tests (Lane 2: gates, security default, mock proxy e2e)
 ```
 
-## 1. Offline Self-Test (Zero GPU, Run Locally First)
+## 1. Offline Self-Tests (Zero GPU, Run Locally First)
 
 Zero external dependencies (Python 3.10+ stdlib only; `matplotlib` optional for Pareto PNG charts):
 
 ```powershell
 python .\tests\test_harness.py
+python .\tests\test_ttc.py
 ```
 
 ## 2. Build Fresh `sm80;89` `llama-server` on Colab (PR #35153+ for `DFlash-2`)
@@ -85,7 +91,7 @@ python .\bench\runner.py `
   --out .\results\cliff_muse15_dflash_q4kv_med.json
 ```
 
-## 4. Managed Multi-Preset Matrix Sweep
+## 4. Managed Multi-Preset Matrix Sweep (Lane 1)
 
 > **Calibration note:** `_build_haystack()` uses `approx_tokens // 59` (calibrated on `llama.cpp a537792` L4 where `// 22` produced `~58.4–59.2` real tokens/line). Earlier runs generated before this calibration (e.g. `eval_l4_muse.json`) exercised `~21K` real tokens per `longctx` task — pass `--longctx-tokens 21000` if comparing wall times apples-to-apples against those runs.
 
@@ -123,7 +129,44 @@ python3 bench/runner.py --mode context-cliff --manage-server \
   --out /content/outputs/cliff_l4_kv.json
 ```
 
-## 5. Generate Leaderboard, CSV & Pareto Chart
+## 5. Lane 2: Adaptive Test-Time Compute Proxy (`low -> verify -> med`)
+
+Runs on **one single** `Muse Glimmer 1.5 30B + DFlash-2 + q4_0 KV 64K` server with zero weight reload. Starts every request at `reasoning_effort="low"`, runs zero-GPU deterministic verification gates, and escalates to `medium` **only** on gate failure.
+
+### Run as a Standalone OpenAI-Compatible Proxy (`127.0.0.1:9932`)
+
+```powershell
+python -m ttc.proxy `
+  --upstream "https://<session>.trycloudflare.com" `
+  --api-key "sk-sov-..." `
+  --tier1-effort low `
+  --tier2-effort medium `
+  --retry-strategy feedback_retry `
+  --log-jsonl .\results\ttc_traces.jsonl
+```
+
+Point any OpenAI-compatible client at `http://127.0.0.1:9932/v1`. Response headers expose `X-TTC-Tier`, `X-TTC-Escalated`, `X-TTC-Gate-Passed`, `X-TTC-Gate-Reason`, and `X-TTC-Total-Ms`; `GET /ttc/stats` returns live escalation rate and timing totals. Subprocess execution (`sovereign_ttc.test_code` / `--verify-cmd`) is **disabled by default** — pass `--allow-exec` only for trusted local callers.
+
+### Benchmark Lane 2 Against Lane 1 Baselines (`bench/eval_ttc.py`)
+
+`eval_ttc.py` reports two explicitly separated modes to keep syntax-vs-logic trade-offs transparent:
+- **`unassisted` (Mode A):** Zero oracle leakage (prompt/JSON/truncation/fence/AST gates only).
+- **`test_verified` (Mode B):** Agentic loop passing unit tests (`test_code` + `forbid_imports`) into isolated `python -I` execution.
+
+```bash
+# Single shared Muse 1.5 + DFlash-2 + q4_0 KV 64K server across both modes & retry strategies
+python3 bench/eval_ttc.py --manage-server \
+  --preset muse15_dflash_q4kv_med \
+  --llama-bin /content/llama.cpp/build/bin/llama-server \
+  --model-dir /content/drive/MyDrive/SovereignAI/models \
+  --modes unassisted,test_verified \
+  --strategies feedback_retry,clean_retry \
+  --baseline-json /content/outputs/eval_l4_muse_pr3.json \
+  --log-jsonl /content/outputs/ttc_traces_l4.jsonl \
+  --out /content/outputs/eval_ttc_l4.json
+```
+
+## 6. Generate Leaderboard, CSV & Pareto Chart
 
 ```powershell
 python .\bench\analyze.py .\results\eval_*.json `
