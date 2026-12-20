@@ -2,7 +2,7 @@
 
 Raw working directories (`results/` and `outputs/`) are intentionally git-ignored so temporary logs, unvetted experiments, and local paths stay out of Git history.
 
-Copy **verified, sanitized** artifacts here before flipping `sovereign-bench` public:
+Verified, sanitized artifacts belong in this directory before flipping `sovereign-bench` public:
 
 ```text
 docs/results/
@@ -17,19 +17,10 @@ docs/results/
 └── pareto_lane2_l4.png            # 2-panel Pareto chart from bench/analyze.py
 ```
 
-## Pre-Publish Checklist (Run Locally Before Pushing)
+## Pre-Publish Checklist
 
-1. **Secret & path scrub:** Confirm none of the JSON files contain `sk-sov-...` keys, Cloudflare tunnel URLs, or personal usernames/paths you do not want public (note: `--endpoint` runs record the endpoint string inside `server_preset`, whereas `--manage-server` runs only record local paths like `/content/drive/...`).
-2. **Verify `json_05_cli_flags_parse` failure string** (the lone miss across full `med` and Lane 2 runs — check whether Muse returned `=CPU` suffixes in `cpu_overrides`, and update the README note accordingly).
-3. **Verify `eval_ttc_l4_cached.json` vs `eval_ttc_l4.json` completion tokens & per-task `decode_tps`** to confirm why median decode spiked to `84.49 tok/s` while total decode time stayed flat (`200.6s` vs `201.0s`).
-4. **Re-check `colab usage` L4 hourly rate** and note the real CU/hr rate next to the default `1.5 CU/hr` assumption in `README.md`.
-5. **Regenerate combined CSV & PNG** directly from the tracked JSONs:
-   ```powershell
-   python .\bench\analyze.py `
-     .\docs\results\eval_l4_muse_pr3.json `
-     .\docs\results\eval_l4_qwen4_pr3.json `
-     .\docs\results\eval_ttc_l4.json `
-     .\docs\results\eval_ttc_l4_cached.json `
-     --csv .\docs\results\summary_lane2_l4.csv `
-     --plot .\docs\results\pareto_lane2_l4.png
-   ```
+- [x] **Secret & path scrub:** 0 hits across all 12 outputs (`sk-sov-...`, `trycloudflare.com`, sensitive paths).
+- [x] **Audit `json_05_cli_flags_parse` failure string:** Confirmed `$.cpu_overrides[0]: expected 'per_layer_token_embd', got 'per_layer_token_embd=CPU'` in both `eval_ttc_l4.json` and `eval_ttc_l4_cached.json` (`test_verified` `feedback_retry`); documented in `README.md` and `docs/COMMUNITY_POST.md`.
+- [x] **Audit `eval_ttc_l4_cached.json` vs `eval_ttc_l4.json` decode stats:** Confirmed `11,390` vs `11,430` tokens (`min/med/max` `41.6/84.49/116.5` vs `44.2/73.75/119.3 tok/s`, `200.6s` vs `201.0s` total decode, `30.5%` spec acc) — per-task distribution variance rather than a decode speedup.
+- [x] **Record actual Colab Pro L4 High-RAM burn rate:** ~2.6–3.0 CU/hr from session deltas (`3.72 CU` / 85 min in PR #3; `1.82 CU` / 36 min in Lane 2 incl. spin-up/idle). Documented alongside the default `1.5 CU/hr` harness assumption.
+- [ ] **Commit staged artifacts in `docs/results/`** (the 7 JSON/JSONL files + `summary_lane2_l4.csv` + `pareto_lane2_l4.png`), merge PR #5, and flip `sovereign-bench` public.
