@@ -128,9 +128,15 @@ def _clip(text: str, limit: int = 600) -> str:
 
 
 def _message_text(messages: list[dict[str, Any]]) -> str:
+    """Extract system instructions plus the latest user turn (avoids stale multi-turn gate leaks)."""
     parts: list[str] = []
-    for m in messages:
-        if m.get("role") not in ("system", "user"):
+    last_user_idx = -1
+    for i, m in enumerate(messages):
+        if m.get("role") == "user":
+            last_user_idx = i
+    for i, m in enumerate(messages):
+        role = m.get("role")
+        if role != "system" and i != last_user_idx:
             continue
         c = m.get("content", "")
         if isinstance(c, str):
