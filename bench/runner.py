@@ -222,6 +222,12 @@ def stop_managed_server(proc: subprocess.Popen | None) -> None:
                 pass
 
 
+def resolve_max_tokens(task: EvalTask, coding_max_tokens: int = 0, max_tokens_cap: int = 0) -> int:
+    """Resolve effective max_tokens with optional --coding-max-tokens override and hard cap."""
+    base = coding_max_tokens if (coding_max_tokens > 0 and task.category == "coding") else task.max_tokens
+    return min(base, max_tokens_cap) if max_tokens_cap > 0 else base
+
+
 def run_single_task(
     base_url: str,
     api_key: str,
@@ -229,14 +235,16 @@ def run_single_task(
     request_overrides: dict[str, Any],
     req_timeout: float,
     max_tokens_cap: int,
+    coding_max_tokens: int = 0,
 ) -> dict[str, Any]:
+    effective_max_tokens = resolve_max_tokens(task, coding_max_tokens=coding_max_tokens, max_tokens_cap=max_tokens_cap)
     payload: dict[str, Any] = {
         "model": "default",
         "messages": [
             {"role": "system", "content": task.system_prompt},
             {"role": "user", "content": task.user_prompt},
         ],
-        "max_tokens": min(task.max_tokens, max_tokens_cap) if max_tokens_cap > 0 else task.max_tokens,
+        "max_tokens": effective_max_tokens,
         "stream": False,
         "cache_prompt": False,
     }
@@ -289,6 +297,8 @@ def run_single_task(
         "passed": passed,
         "reason": reason,
         "finish_reason": finish_reason,
+        "truncated": finish_reason == "length",
+        "max_tokens_used": effective_max_tokens,
         "wall_sec": wall_sec,
         "prompt_tokens": usage.get("prompt_tokens") or timings.get("prompt_n"),
         "completion_tokens": usage.get("completion_tokens") or timings.get("predicted_n"),
@@ -313,6 +323,8 @@ def summarize_preset_runs(
 ) -> dict[str, Any]:
     total = len(task_results)
     passed = sum(1 for r in task_results if r["passed"])
+    truncated_count = sum(1 for r in task_results if r.get("truncated") or r.get("finish_reason") == "length")
+    trunc_rate = round(truncated_count / total, 4) if total else 0.0
     total_wall = sum(r["wall_sec"] for r in task_results)
     total_comp_tok = sum(r["completion_tokens"] or 0 for r in task_results)
     prompt_ms_vals = [r["prompt_ms"] for r in task_results if isinstance(r.get("prompt_ms"), (int, float))]
@@ -341,6 +353,8 @@ def summarize_preset_runs(
         "passed": passed,
         "total": total,
         "pass_rate": round(passed / total, 4) if total else 0.0,
+        "truncated_count": truncated_count,
+        "trunc_rate": trunc_rate,
         "by_category": by_cat,
         "total_wall_sec": round(total_wall, 2),
         "avg_sec_per_task": avg_sec_task,
@@ -432,7 +446,8 @@ def main() -> int:
     ap.add_argument("--longctx-tokens", type=int, default=8000, help="Approx token length for longctx tasks (default 8000)")
     ap.add_argument("--cliff-lengths", default="4096,16384,32768,65536,131072")
     ap.add_argument("--ctx-override", type=int, default=0, help="Override llama-server -c context size")
-    ap.add_argument("--max-tokens-cap", type=int, default=4096, help="Hard per-task max_tokens cap")
+    ap.add_argument("--max-tokens-cap", type=int, default=12288, help="Hard per-task max_tokens cap (0 disables cap)")
+    ap.add_argument("--coding-max-tokens", type=int, default=0, help="Optional max_tokens override for coding tasks (e.g. 2048 for tight-budget comparison; 0 uses task default)")
     ap.add_argument("--req-timeout", type=float, default=240.0)
     ap.add_argument("--max-run-minutes", type=float, default=45.0, help="Hard wall-clock budget guardrail")
     ap.add_argument("--port", type=int, default=8091)
@@ -474,6 +489,8 @@ def main() -> int:
         "mode": args.mode,
         "smoke": args.smoke,
         "longctx_tokens": args.longctx_tokens,
+        "max_tokens_cap": args.max_tokens_cap,
+        "coding_max_tokens": args.coding_max_tokens,
         "gpu": gpu_info,
         "llama_server": probe_info,
         "runs": [],
@@ -504,12 +521,21 @@ def main() -> int:
                 if time.time() > deadline:
                     print("[bench] Hit --max-run-minutes budget; stopping cleanly.", flush=True)
                     break
-                r = run_single_task(base_url, args.api_key, task, overrides, args.req_timeout, args.max_tokens_cap)
+                r = run_single_task(
+                    base_url,
+                    args.api_key,
+                    task,
+                    overrides,
+                    args.req_timeout,
+                    args.max_tokens_cap,
+                    coding_max_tokens=args.coding_max_tokens,
+                )
                 t_rows.append(r)
                 pm = f"{r['prompt_ms']:.0f}ms" if isinstance(r.get("prompt_ms"), (int, float)) else "—"
                 dm = f"{r['predicted_ms']:.0f}ms" if isinstance(r.get("predicted_ms"), (int, float)) else "—"
+                trunc_tag = " [TRUNC]" if r.get("truncated") else ""
                 print(
-                    f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'} "
+                    f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'}{trunc_tag} "
                     f"({r['wall_sec']}s, prefill={pm}, decode={dm} @ {r['decode_tps']} tok/s) "
                     f"{'' if r['passed'] else r['reason'][:120]}",
                     flush=True,
@@ -589,12 +615,21 @@ def main() -> int:
                     if time.time() > deadline:
                         print("[bench] Hit --max-run-minutes budget mid-preset.", flush=True)
                         break
-                    r = run_single_task(base_url, "", task, preset.request_overrides, args.req_timeout, args.max_tokens_cap)
+                    r = run_single_task(
+                        base_url,
+                        "",
+                        task,
+                        preset.request_overrides,
+                        args.req_timeout,
+                        args.max_tokens_cap,
+                        coding_max_tokens=args.coding_max_tokens,
+                    )
                     t_rows.append(r)
                     pm = f"{r['prompt_ms']:.0f}ms" if isinstance(r.get("prompt_ms"), (int, float)) else "—"
                     dm = f"{r['predicted_ms']:.0f}ms" if isinstance(r.get("predicted_ms"), (int, float)) else "—"
+                    trunc_tag = " [TRUNC]" if r.get("truncated") else ""
                     print(
-                        f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'} "
+                        f"  [{idx}/{len(tasks)}] {task.id}: {'PASS' if r['passed'] else 'FAIL'}{trunc_tag} "
                         f"({r['wall_sec']}s, prefill={pm}, decode={dm} @ {r['decode_tps']} tok/s) "
                         f"{'' if r['passed'] else r['reason'][:120]}",
                         flush=True,
