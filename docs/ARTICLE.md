@@ -218,16 +218,114 @@ Good engineering benchmarks expose their own weak spots before readers have to g
 
 ---
 
-## 6. How It Feels in Daily Use: Inside Sovereign AI Hub (`ai-tools` @ `2b328f4`)
+## 6. Daily-Use Walkthrough: Inside Sovereign AI Hub (`ai-tools` @ `2b328f4`)
 
-Benchmarks only matter if the workstation is pleasant to open on a Tuesday evening. Here is what the live workflow in `andrewfallan-alt/ai-tools` looks like after commit `2b328f4`:
+Benchmarks only matter if the workstation is pleasant to open on a Tuesday evening. Here is a complete end-to-end walkthrough of how the four tabs in **Sovereign AI Hub** (`http://127.0.0.1:9930`) actually fit together—from offline startup to a 64K-context Cloud GPU coding turn and clean shutdown.
 
-- **1-Click Auto-Managed TTC Toggle:** Inside **Unified Chat**, flipping **Auto-Verify (TTC)** on while connected to **Cloud GPU** automatically calls `POST /api/ttc/start`, spawns `python -m ttc.proxy` silently in the background (`CREATE_NO_WINDOW`, minimal environment, loopback `127.0.0.1:9932`, `feedback_retry` + `cache_prompt=true`, `allow_exec=false`), reuses it if healthy on the same tunnel or restarts automatically if your Colab URL changes, and shuts it down cleanly when toggled off or when the Hub exits. Every response displays a compact pill (`TTC T1 · pass` in green, `TTC T2 · escalated (reason)` in amber, or rose on final gate fail) with exact timing tooltips.
-- **Interactive Coding Speed (Real Session):** In live Hub use on Colab L4 (`Muse 1.5 + DFlash-2 + q4_0 KV 64K`), generating a **2,975-token** data-visualization response completed in **48.2s** (**64.2 tok/s** end-to-end)—fast enough to feel like a hosted API while staying completely private.
-- **Inline `Run & Render`:** Every fenced Python, HTML, or SVG block gets a **Copy** button and a **Run & Render** button (auto-render stays OFF by default for safety). Clicking **Run & Render** executes Python inside an isolated `sovereign_hub/outputs/<run_id>/` folder with `MPLBACKEND=Agg`, captures `plt.show()` PNGs automatically, renders HTML/SVG inside `<iframe sandbox="allow-scripts">`, and offers a 1-click **"Ask AI to Fix & Re-render"** button on errors.
-- **Attach File for 64K Context:** With **File** (`#btnAttachFile`), drop any `.py`, `.csv`, `.json`, `.md`, `.sql`, `.log`, or config file up to **200 KB** straight into the composer. It wraps neatly as a fenced block with a pill badge—taking full advantage of the verified **64,511-token `q4_0` KV** window for log analysis, code reviews, or refactoring.
-- **Copy Response & Drive Vault Archive:** Every assistant card includes a one-click **Copy** button (copies raw Markdown), and **Save** writes full JSON transcripts directly to `G:\My Drive\SovereignAI\chats\` (falling back seamlessly to `C:\ai-tools\chats\` offline), recallable from the **Saved chats...** dropdown.
-- **Zero-Cloud-Vendor Privacy & Security Hygiene:** Requests go strictly between your browser, `127.0.0.1`, and your own ephemeral authenticated Colab VM (with opt-in **Web** search off by default). Hub endpoints enforce CSRF tokens (`X-Hub-Token`), strict `Host`/`Origin` validation, loopback-only `_normalize_ttc_url()` checks, HTML escaping, and git-ignored `config.json`.
+### 6.1 Step 1 — Launch & Offline Tier (`Local AI` Tab)
+
+Double-clicking `Sovereign-AI.bat` starts the stdlib Hub server (`C:\ai-tools\.venv\Scripts\python.exe sovereign_hub\server.py`), waits for `/api/status` to return `HTTP 200`, and opens your browser straight to the **Local AI** tab.
+
+- **Pick your offline model:**
+  - **Gemma 4 E4B** (`~6.1 GB` ready, recommended) — fast daily offline driver (~5 tok/s CPU).
+  - **Gemma 4 12B** (`~8.4 GB` ready) — higher reasoning and code accuracy (~2 tok/s CPU; best with heavy browser tabs closed on 16 GB RAM).
+- **Pick a mode:** **Fast Chat** (`-c 8192 --reasoning off`), **Deep Thinking** (`-c 16384 --reasoning on`), or **High-Res Vision / OCR** (`-c 8192 --reasoning off --image-max-tokens 1120 -ub 2048 -b 2048`).
+- **Click `Launch Local AI`:** Before spawning `llama-server.exe` silently (`CREATE_NO_WINDOW`) on `127.0.0.1:9931`, the backend automatically cleans up any orphaned `llama-server.exe` specifically listening on port `9931` (via `netstat -ano` + `tasklist`). Progress streams into the **Live Server Log** box until the topbar pill turns emerald (`Local: Gemma 4 E4B`) and **Chat Here** enables.
+
+> *Screenshot slot — **Local AI tab:** `Gemma 4 E4B` selected with `Fast Chat` pill, emerald `Local: Gemma 4 E4B` status badge, and live startup lines in the server log.*
+
+### 6.2 Step 2 — Spin Up & Connect the L4 Cloud Tier (`Cloud GPU (Colab)` Tab)
+
+When a task deserves 70 tok/s coding speed or 64K context, switch to the **Cloud GPU (Colab)** tab:
+
+1. **Check your quota upfront:** The **Colab Units Available** card in the upper-right queries local `colab.ps1 usage` (cached for 60 seconds, with a manual `↻` refresh button) and shows remaining CU, live burn rate, and active VM count—so you always see if an old runtime was left running.
+2. **Pick a model card (metadata-only Vault check):** Each card shows its Google Drive status (`In Vault`, `In Vault (2 shards)`, `Incomplete (X/Y shards)`, `Weights Missing (mmproj only)`, `Missing in Vault`, or `Vault Offline`) without ever downloading cloud-only weights onto your laptop:
+   - **Muse Glimmer 1.5 30B** *(default, `Verified L4 Primary (67–72 tok/s · 64K q4_0 KV)`)* — includes a one-click **`Copy`** button for the verified `DFlash-2` + `q4_0` KV 64K flags.
+   - **Qwen 4 35B-A3B** *(2 shards, vision-enabled sparse MoE)*.
+   - **Gemma 4 31B (Vision Fallback)** *(verified 11.85 tk/s vision fallback while Muse 1.5 stays `--no-mmproj`)*.
+3. **Follow the 3-step guided launch:**
+   - **Step 1:** Click **`Open SovereignAI Colab Notebook ↗`**, confirm `MODEL_CHOICE = "muse-glimmer-1.5-30b"` in Cell 1, select **L4 (24 GB)**, and hit **Run all**. The notebook extracts the cached `sm80;89` `llama-server` tarball from Drive in under 3 seconds and launches an authenticated `trycloudflare.com` tunnel.
+   - **Step 2:** Paste the entire `READY` block from Cell 4 into **Smart-Paste**. Regex extracts the tunnel URL (`https://*.trycloudflare.com`), session key (`sk-sov-...`), and `READY: <model_id>` automatically.
+   - **Step 3:** Click **`Connect & Verify`**. The Hub tests `/health` and `/v1/models` using a built-in **Cloudflare DNS-over-HTTPS fallback** (saving sessions when local port-53 DNS drops `*.trycloudflare.com`), saves `config.json` atomically (`os.replace`, git-ignored), turns the topbar pill cyan (`Cloud: muse-glimmer-1.5-30b`), and surfaces the amber **Billing Hygiene Reminder** banner. Click **`Chat Here (Auto-Auth)`** to jump straight into chat with your API key attached automatically.
+
+> *Screenshot slot — **Cloud GPU (Colab) tab:** Quota card showing `0.00/hr` → active L4 burn rate, `Muse Glimmer 1.5 30B` card selected (`In Vault`), Smart-Paste extracted, and green `Connected!` verification banner.*
+
+### 6.3 Step 3 — Daily Work Inside `Unified Chat`
+
+The compact single-bar toolbar keeps the entire conversation comfortably visible above the fold (`100dvh`):
+
+| Control | What It Does | Default |
+| :--- | :--- | :---: |
+| **`Local CPU` / `Cloud GPU`** | Switches backend target per chat without reloading either server | `Local CPU` |
+| **`Web`** | Opt-in parallel `ddgs` + Google News RSS (`en-GB`) grounding injected into the latest user turn, with a collapsible **Web sources** drawer | OFF *(air-gapped)* |
+| **`Auto-Verify (TTC)`** | Cloud-only toggle: auto-starts `ttc/proxy.py` on `127.0.0.1:9932` (`low → structural gates → medium`) | OFF |
+| **`Auto-render`** | Automatically runs plotting Python or renders HTML/SVG previews as soon as a turn completes | OFF *(safe)* |
+| **`Think: Default / Off / On`** | Sets `chat_template_kwargs.enable_thinking` when calling models that support it | `Default` |
+| **`Max: Auto / 8K / 16K / 32K`** | Optional output token cap (`Auto` uses remaining server context) | `Auto` |
+| **`Saved chats...` / `Save` / `New`** | Archives or recalls up to 50 recent JSON conversations in Drive Vault | — |
+
+#### A. 1-Click Auto-Managed TTC Toggle (`127.0.0.1:9932`)
+
+Checking **`Auto-Verify (TTC)`** while **Cloud GPU** is active triggers `POST /api/ttc/start`. Under the hood, `server.py`:
+- Verifies a Cloud GPU tunnel is connected and enforces loopback-only `ttc_url` validation (`_normalize_ttc_url()`).
+- Reuses an existing healthy proxy if it already points at the same tunnel, or restarts it cleanly if your Colab URL rotated between sessions.
+- Launches `python -m ttc.proxy --upstream <cloud_url> --host 127.0.0.1 --port 9932 --tier1-effort low --tier2-effort medium --retry-strategy feedback_retry --cache-prompt true` silently (`CREATE_NO_WINDOW`) with a minimal environment allowlist and `PYTHONPATH` pointed at `sovereign-bench`.
+- Probes `/ttc/stats` first so readiness checks finish in milliseconds without blocking on the upstream Colab tunnel, then checks `/health`.
+- Leaves subprocess execution **`allow_exec=false`** (safe default for general chat—catching truncation, empty replies, unclosed code fences, malformed JSON, and Python `SyntaxError`), and explicitly never forwards caller `test_code`, `verify_cmd`, or `allow_exec`.
+
+Unchecking the box (or closing the Hub) calls `stop_ttc_proxy()` automatically—no lingering background processes.
+
+#### B. Feeding Full Context Into 64K (`File` & `Image` Attachments)
+
+In the composer row, **`File`** opens a picker for code, data, Markdown, SQL, config, or log files (`.py`, `.js`, `.ts`, `.tsx`, `.jsx`, `.json`, `.csv`, `.tsv`, `.log`, `.yaml`, `.toml`, `.html`, `.css`, `.sql`, `.xml`, `.sh`, `.ps1`, `.bat`, `.ini`, `.cfg`, `.txt`, `.md`) up to **200 KB**. Instead of manually copying and trimming snippets, attached files wrap cleanly as fenced blocks (`[Attached file: <name>]`), display a compact cyan `Attached: <name> (<kb> KB)` chip on your prompt bubble, and ride comfortably inside Muse 1.5's verified **64,511-token `q4_0` KV** window. **`Image`** sits beside it for vision-capable models (`Gemma 4 E4B / 12B / 31B`, `Qwen 4`).
+
+#### C. Watching a Real Turn Complete (`2,975 tokens` in `48.2s` at `64.2 tok/s`)
+
+Suppose you attach a Python dataset script and ask for a publication-style `matplotlib` chart:
+
+1. **Progress readout:** Status shifts cleanly through `searching web...` (if `Web` is on) → `TTC verifying (low → gates)...` (if TTC is on) → `prefilling prompt...`.
+   - *Honest streaming note:* With **TTC OFF**, tokens stream live word-by-word with a collapsible **`Thinking (N tok)...`** drawer that auto-collapses once the final answer starts. With **TTC ON**, the proxy buffers `stream: false` internally while running Tier 1 and verification gates, then emits the verified reply as an SSE burst accompanied by `X-TTC-*` headers and an initial `data: {"ttc_meta": ...}` event.
+2. **Real measured session output:** On Colab L4 (`Muse Glimmer 1.5 30B + DFlash-2 + q4_0 KV 64K`), a full **2,975-token** data-visualization response completed in **48.2s** (**64.2 tok/s** end-to-end)—quick enough to iterate comfortably without waiting on a slow local CPU or paying per-token API fees.
+3. **Header badges & one-click `Copy`:** Every assistant bubble shows:
+   - A compact **TTC pill**: green **`TTC T1 · pass · Xs`** (stayed on cheap `low`), amber **`TTC T2 · escalated (<reason>) · Xs`** (caught a gate failure and escalated to `medium`), or rose **`TTC ... · gate fail`** if Tier 2 still failed the gate. Hovering shows exact `X-TTC-Tier`, `Escalated`, `Strategy`, and `allow_exec=false` tooltip details.
+   - Live/final **speed and context pills** (`tok/s · N tok · prompt P tok/s` and `Ctx: X.XK tok`).
+   - A **`Copy`** button right in the message header that copies raw Markdown (`uiRef.rawText`), not stripped DOM text.
+4. **Multi-turn safety (`f66b0e6`):** If turn 1 asked for `"Return ONLY valid JSON"` and turn 2 follows up with `"Now write a Python plot explaining those numbers"`, commit `f66b0e6` ensures `ttc/gates.py` inspects only `system` + the **latest `user` turn**, so the follow-up plot isn't falsely rejected as `invalid_json`.
+
+> *Screenshot slot — **Unified Chat tab:** Attached CSV/Python chip on user bubble, green `TTC T1 · pass` badge, `64.2 tok/s · 2975 tok` readout, header `Copy` button, and rendered `matplotlib` PNG directly below the code block.*
+
+#### D. Inline `Run & Render` + One-Click Self-Repair
+
+Every fenced `python`/`py` or `html`/`svg` block automatically gains a **`Copy`** button and a **`Run & Render`** (or **`Render Preview`**) button:
+
+- Clicking **`Run & Render`** sends the code to `POST /api/code/run`, creates an isolated `sovereign_hub/outputs/<timestamp>_<hex>/` directory, and wraps execution in `_runner.py`, which forces `MPLBACKEND=Agg` and overrides `plt.show()` to auto-save `figure_1.png`, `figure_2.png`, etc.
+- Execution runs with a minimal environment allowlist (`_SAFE_SUBPROCESS_ENV_KEYS`) and a configurable timeout (`1–300s`, default `60s`).
+- Rendered images link out cleanly to `/outputs/<run_id>/<file>` (with `target="_blank" rel="noopener noreferrer"`), and HTML/SVG previews run inside **`<iframe sandbox="allow-scripts">`** (with matching `Content-Security-Policy: sandbox allow-scripts` HTTP headers on `/outputs/`).
+- **If a script throws an exception:** stderr prints in rose right underneath the code card alongside an **`Ask AI to Fix & Re-render`** button that pastes the last 1,500 characters of traceback into the composer and sends it straight back to the model for a fix.
+
+### 6.4 Step 4 — `Vault & API` Tab, External Clients, and Clean Shutdown
+
+The fourth tab ties the whole stack into the rest of your developer toolchain:
+
+- **System Health & Model Inventory:** One-click **`Rescan`** verifies `llama-server.exe`, Google Drive Vault mount status (`G:\My Drive\SovereignAI`), `colab.ps1`, and every local + cloud model file without pulling cloud-only data.
+- **Ready-to-Copy OpenAI Endpoints:** Displays three endpoints side by side (keeping the real `sk-sov-...` API key **masked** in the UI DOM and injecting it only when you click **`Copy Active Config`**):
+  - **Local CPU (offline):** `http://127.0.0.1:9931/v1` (`API_KEY = "local"`)
+  - **Direct Cloud GPU:** `https://<session>.trycloudflare.com/v1` (`sk-sov-...`)
+  - **Optional TTC Proxy:** `http://127.0.0.1:9932/v1` (drop-in for coding agents, CLI scripts, or custom Python notebooks)
+- **Drive Vault Chat Archive:** Clicking **`Save`** writes `{saved_at, target, model, title, messages}` JSON directly to `G:\My Drive\SovereignAI\chats\` (falling back gracefully to `C:\ai-tools\chats\` when offline). Recalling a chat from **`Saved chats...`** restores the full conversation and target switcher **without** re-executing historical code blocks (`allowAutoRun = false`).
+- **Clean Shutdown (Billing Hygiene):** Toggle `Auto-Verify (TTC)` off (or press `Ctrl+C` in the Hub console—`finally:` runs `STATE.stop_ttc_proxy()` and stops any Hub-launched local `llama-server`), click **`Forget Session`** if rotating keys, stop Cell 4, and **immediately run `Runtime → Disconnect and delete runtime`** in Colab. Refresh the quota card once to confirm **`Active VMs: 0`** and **`0.00/hr`**.
+
+> *Screenshot slot — **Vault & API tab:** System Health green checks, all 3 Cloud models `Synced in Vault`, and masked API snippet showing Local / Cloud / TTC URLs.*
+
+### 6.5 Built-In Privacy & Security Boundaries
+
+| Surface | Guardrail Implemented in `ai-tools` (`2b328f4`) & `sovereign-bench` (`f66b0e6`) |
+| :--- | :--- |
+| **Network & Privacy** | Traffic stays strictly on `127.0.0.1` + your ephemeral authenticated Colab tunnel. Zero third-party LLM vendor APIs; `Web` search is OFF by default. |
+| **Hub CSRF & Origin Lock** | Every `POST` requires per-launch `X-Hub-Token` (`secrets.compare_digest`), matching `Host` and `Origin` (`127.0.0.1:9930` / `localhost:9930`), and `Content-Type: application/json`. |
+| **TTC Proxy Hardening** | `_normalize_ttc_url()` restricts `ttc_url` strictly to loopback HTTP (`127.0.0.1`/`localhost`, no credentials/queries/paths). `allow_exec=false` by default; Hub never forwards caller `test_code`, `verify_cmd`, or `allow_exec`. |
+| **Code & Preview Sandboxing** | `Auto-render` is OFF by default. Python runs only on explicit click in an isolated folder with minimal env vars and hard timeout; HTML/SVG previews run inside `sandbox="allow-scripts"` iframes with matching CSP headers. |
+| **Secrets & Repo Hygiene** | `config.json`, `outputs/`, and `chats/` are git-ignored; API keys stay masked in the UI until explicitly copied via `POST /api/cloud/key`. Drive scanning is metadata-only. |
 
 ---
 
