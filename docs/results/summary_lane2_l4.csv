@@ -1,0 +1,12 @@
+preset_id,gpu,passed,total,pass_rate,truncated_count,trunc_rate,escalated_count,escalation_rate,tier1_pass_count,tier2_recovered_count,false_negative_gate_count,false_positive_escalation_count,total_wall_sec,avg_sec_per_task,total_prompt_ms,total_predicted_ms,sec_per_solved_task,tokens_per_solved_task,median_decode_tps,median_prefill_tps,spec_acceptance_rate,peak_vram_mib,est_cu_per_100_solved,est_kwh_per_100_solved_250w,source_file
+muse15_dflash_q4kv_low,NVIDIA L4,21,24,0.875,0,0.0,,,,,,,245.16,10.22,59929.1,184516.6,11.67,511.5,72.09,629.4,0.3184,17348.0,0.486,0.081,eval_l4_muse_pr3.json
+muse15_dflash_med,NVIDIA L4,23,24,0.9583,0,0.0,,,,,,,569.81,23.74,59996.3,508766.2,24.77,1033.0,66.83,633.8,0.2409,17358.0,1.032,0.172,eval_l4_muse_pr3.json
+qwen4_q8kv_nothink,NVIDIA L4,20,24,0.8333,0,0.0,,,,,,,449.09,18.71,144930.4,302952.9,22.45,505.1,33.37,111.5,,18184.0,0.935,0.1559,eval_l4_qwen4_pr3.json
+qwen4_q8kv_think,NVIDIA L4,20,24,0.8333,2,0.0833,,,,,,,1011.29,42.14,116930.0,893027.5,50.56,1629.5,38.09,177.1,,18184.0,2.107,0.3511,eval_l4_qwen4_pr3.json
+qwen4_mtp_think,NVIDIA L4,18,24,0.75,3,0.125,,,,,,,1090.06,45.42,136458.0,951995.0,60.56,2226.3,52.02,157.4,0.5901,18006.0,2.523,0.4206,eval_l4_qwen4_pr3.json
+qwen4_q4kv_think,NVIDIA L4,2,2,1.0,0,0.0,,,,,,,55.93,27.97,5117.9,50771.0,27.97,939.0,36.94,98.4,,17392.0,1.165,0.1942,eval_l4_qwen4_pr3.json
+ttc_unassisted_feedback_retry,NVIDIA L4,23,24,0.9583,0,0.0,0,0.0,23,0,1,0,249.43,10.39,59062.1,189609.5,10.84,476.1,70.26,648.9,0.3095,17348.0,0.452,0.0753,eval_ttc_l4.json
+ttc_unassisted_clean_retry,NVIDIA L4,21,24,0.875,0,0.0,0,0.0,21,0,3,0,248.77,10.37,59181.3,188673.9,11.85,514.6,76.14,654.7,0.3073,17348.0,0.494,0.0823,eval_ttc_l4.json
+ttc_test_verified_feedback_retry,NVIDIA L4,23,24,0.9583,0,0.0,1,0.0417,22,1,1,0,263.0,10.96,60470.9,201037.2,11.43,497.0,73.75,661.8,0.3051,17348.0,0.476,0.0794,eval_ttc_l4.json
+ttc_test_verified_clean_retry,NVIDIA L4,23,24,0.9583,0,0.0,2,0.0833,21,2,1,0,380.46,15.85,60316.2,318516.0,16.54,761.2,72.23,653.8,0.294,17348.0,0.689,0.1149,eval_ttc_l4.json
+ttc_test_verified_feedback_retry,NVIDIA L4,23,24,0.9583,0,0.0,0,0.0,23,0,1,0,257.47,10.73,55657.4,200559.1,11.19,495.2,84.49,478.8,0.3046,17348.0,0.466,0.0777,eval_ttc_l4_cached.json
