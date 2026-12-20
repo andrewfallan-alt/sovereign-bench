@@ -72,15 +72,21 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
         ),
     )
 
+    show_esc = any(r.get("escalated_count") is not None for r in ordered)
+    esc_hdr = " Esc |" if show_esc else ""
+    esc_sep = " :---: |" if show_esc else ""
+
     lines = [
-        "| Preset | Pass | Coding | JSON | LongCtx | Calib | Trunc | Total Wall | Avg Sec/Task | Sec / Solved | Tok / Solved | Prefill / Decode | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        f"| Preset | Pass | Coding | JSON | LongCtx | Calib | Trunc |{esc_hdr} Total Wall | Avg Sec/Task | Sec / Solved | Tok / Solved | Prefill / Decode | Decode tok/s | Spec Acc | Peak VRAM | Est CU / 100 Solved |",
+        f"| :--- | :---: | :---: | :---: | :---: | :---: | :---: |{esc_sep} :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in ordered:
         bc = r.get("by_category") or {}
         cat_str = lambda k: f"{bc[k]['passed']}/{bc[k]['total']}" if k in bc else "—"
         tc = r.get("truncated_count")
         trunc_str = f"{tc}/{r['total']}" if isinstance(tc, int) else "—"
+        ec = r.get("escalated_count")
+        esc_cell = f" {ec}/{r['total']} |" if (show_esc and isinstance(ec, int)) else (" — |" if show_esc else "")
         avg_sec = r.get("avg_sec_per_task")
         if avg_sec is None and isinstance(r.get("total_wall_sec"), (int, float)) and r.get("total"):
             avg_sec = round(r["total_wall_sec"] / r["total"], 2)
@@ -89,8 +95,8 @@ def render_markdown(eval_rows: list[dict[str, Any]]) -> str:
         lines.append(
             f"| `{r['preset_id']}` | **{r['passed']}/{r['total']}** ({r['pass_rate']*100:.0f}%) "
             f"| {cat_str('coding')} | {cat_str('json')} | {cat_str('longctx')} | {cat_str('calibration')} "
-            f"| {trunc_str} "
-            f"| {fmt(r.get('total_wall_sec'), 's')} | {fmt(avg_sec, 's')} "
+            f"| {trunc_str} |{esc_cell}"
+            f" {fmt(r.get('total_wall_sec'), 's')} | {fmt(avg_sec, 's')} "
             f"| **{fmt(r.get('sec_per_solved_task'), 's')}** | {fmt(r.get('tokens_per_solved_task'))} "
             f"| {_fmt_prefill_decode(r)} "
             f"| {fmt(r.get('median_decode_tps'))} | {spec_str} | {vram_str} "
@@ -103,6 +109,9 @@ def write_csv(eval_rows: list[dict[str, Any]], out_csv: Path) -> None:
     fields = [
         "preset_id", "gpu", "passed", "total", "pass_rate",
         "truncated_count", "trunc_rate",
+        "escalated_count", "escalation_rate",
+        "tier1_pass_count", "tier2_recovered_count",
+        "false_negative_gate_count", "false_positive_escalation_count",
         "total_wall_sec", "avg_sec_per_task", "total_prompt_ms", "total_predicted_ms",
         "sec_per_solved_task", "tokens_per_solved_task",
         "median_decode_tps", "median_prefill_tps", "spec_acceptance_rate",
@@ -134,7 +143,12 @@ def render_plot(eval_rows: list[dict[str, Any]], cliff_runs: list[dict[str, Any]
         y = (r.get("pass_rate") or 0.0) * 100.0
         if x is None:
             continue
-        color = "#38bdf8" if r["preset_id"].startswith("muse") else "#10b981"
+        if r["preset_id"].startswith("ttc_"):
+            color = "#f59e0b"
+        elif r["preset_id"].startswith("muse"):
+            color = "#38bdf8"
+        else:
+            color = "#10b981"
         ax.scatter(x, y, s=90, color=color, edgecolors="#0f172a", zorder=4)
         ax.annotate(r["preset_id"], (x, y), xytext=(6, 4), textcoords="offset points", fontsize=8)
     ax.set_xlabel("Wall-Clock Seconds per Solved Task (lower is faster)")
