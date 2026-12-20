@@ -16,8 +16,8 @@ venv/
 *.key
 
 # Benchmark runtime artifacts & model weights
-results/
-outputs/
+/results/
+/outputs/
 *.gguf
 *.safetensors
 *.bin
